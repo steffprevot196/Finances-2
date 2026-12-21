@@ -42,7 +42,6 @@
     <meta http-equiv="Content-Security-Policy"
           content="default-src 'self';
                    script-src 'self'
-                              https://cdn.tailwindcss.com
                               https://cdn.jsdelivr.net
                               https://cdnjs.cloudflare.com
                               https://accounts.google.com
@@ -65,10 +64,8 @@
                                https://query1.finance.yahoo.com;
                    img-src 'self' data:;
                    style-src 'self' 'unsafe-inline'
-                             https://fonts.googleapis.com
                              https://cdnjs.cloudflare.com;
-                   font-src 'self' https://fonts.gstatic.com
-                            https://cdnjs.cloudflare.com;
+                   font-src 'self' https://cdnjs.cloudflare.com;
                    base-uri 'self';
                    worker-src 'self' blob:;">
 
@@ -94,10 +91,15 @@
     <!-- Fallback universel : titre court utilisé par les launchers d'apps -->
     <meta name="application-name" content="PatriMonial">
 
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Configuration Tailwind externalisée (Chantier CSP 2026) -->
-    <script src="tailwind-config.js"></script>
+    <!-- Tailwind CSS : feuille de style GÉNÉRÉE une fois (tailwind.css, ~54 Ko / 10 Ko gzip) au lieu du script « Play CDN ».
+         Avant : un script synchrone d'un CDN tiers (~400 Ko) bloquait l'affichage, puis recompilait les styles dans le
+         navigateur à CHAQUE modification de la page. Après tout changement de classes : tools/build-css.sh -->
+    <!-- Police principale préchargée : le texte s'affiche tout de suite avec la bonne police (pas d'attente en 2 temps) -->
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <!-- Connexions ouvertes en parallèle vers les deux CDN restants (Font Awesome, Chart.js) -->
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="stylesheet" href="tailwind.css">
     <!-- FontAwesome icons (version épinglée, SRI désactivé) -->
     <link rel="stylesheet"
           href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
@@ -4455,6 +4457,7 @@
                         </button>
                     </div>
                     <div id="search-results-container" class="hidden max-h-52 overflow-y-auto bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 shadow-xl mt-2 font-sans"></div>
+                    <p id="add-search-hint" class="hidden text-[11px] text-gray-500 mt-1" role="status"></p>
                 </div>
 
                 <form data-onsubmit="handleAddAsset(event)" class="space-y-4">

@@ -245,6 +245,57 @@ async function convertQuoteToEUR(price, currency) {
     return (Number.isFinite(rate) && rate > 0) ? price * rate : null;
 }
 
+// ---------------------------------------------------------------------
+// RECHERCHE YAHOO PAR NOM (sans clé API) — partagée par « Ajouter un actif » et la watchlist
+// ---------------------------------------------------------------------
+// Sans elle, un nom d'action ou d'ETF absent du petit catalogue local (14 valeurs) n'était trouvable que par ISIN,
+// ou par Finnhub si une clé avait été saisie pour la session.
+const YAHOO_QUOTE_TYPES = {      // quoteType Yahoo → catégories du formulaire + libellé
+    EQUITY:         { tags: ['Action'],             label: 'Action' },
+    ETF:            { tags: ['ETF'],                label: 'ETF' },
+    MUTUALFUND:     { tags: ['ETF'],                label: 'Fonds' },
+    CRYPTOCURRENCY: { tags: ['Crypto'],             label: 'Crypto' },
+    CURRENCY:       { tags: ['Devises/Liquidités'], label: 'Devise' },
+    FUTURE:         { tags: ['Matières Premières'], label: 'Matière première' },
+    INDEX:          { tags: [],                     label: 'Indice' }
+};
+// Zone du titre (UE / hors UE) d'après le suffixe de place de cotation (« .PA » Paris, « .DE » Xetra…).
+// HEURISTIQUE : la cotation n'est pas le domicile de l'émetteur (ce qui compte pour l'éligibilité PEA) ;
+// quand le suffixe est inconnu, on ne devine pas ('') et le formulaire garde sa valeur par défaut.
+const _YAHOO_EU_SUFFIXES = ['PA', 'DE', 'F', 'MU', 'DU', 'HM', 'HA', 'BE', 'SG', 'AS', 'MI', 'MC', 'BR', 'LS', 'VI', 'HE', 'IR', 'AT', 'PR', 'WA', 'ST', 'CO', 'LU', 'TL', 'RG', 'VS'];
+const _YAHOO_NON_EU_SUFFIXES = ['L', 'SW', 'TO', 'V', 'T', 'HK', 'SS', 'SZ', 'AX', 'NZ', 'SI', 'KS', 'KQ', 'TW', 'SA', 'MX', 'NS', 'BO', 'JO', 'OL', 'IS', 'TA', 'JK', 'BK', 'KL'];
+function _yahooListingZone(symbol) {
+    const s = String(symbol || '');
+    if (/^[A-Z0-9^=-]+$/.test(s) && !s.includes('.')) return 'HORS_UE';       // sans suffixe : place américaine
+    const suffix = (s.split('.').pop() || '').toUpperCase();
+    if (_YAHOO_EU_SUFFIXES.includes(suffix)) return 'UE';
+    if (_YAHOO_NON_EU_SUFFIXES.includes(suffix)) return 'HORS_UE';
+    return '';
+}
+// Retourne [{ name, ticker, yahooTicker, quoteType, label, tags, exchange, isCrypto, zone }]. Jamais d'exception :
+// service ou proxy indisponible → liste vide. `allowedTypes` limite aux quoteType voulus (ex. ['EQUITY','ETF']).
+async function searchYahooByName(q, allowedTypes) {
+    if (typeof _fetchViaProxy !== 'function') return [];
+    let data = null;
+    try {
+        data = await _fetchViaProxy(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=8&newsCount=0&listsCount=0`);
+    } catch (_) { return []; }
+    const quotes = (data && Array.isArray(data.quotes)) ? data.quotes : [];
+    return quotes
+        .filter(x => x && x.symbol && YAHOO_QUOTE_TYPES[x.quoteType] && (!allowedTypes || allowedTypes.includes(x.quoteType)))
+        .map(x => ({
+            name: x.longname || x.shortname || x.symbol,
+            ticker: String(x.symbol).split('.')[0].split('-')[0].toUpperCase(),     // « TTE.PA » → « TTE » ; « BTC-EUR » → « BTC »
+            yahooTicker: x.symbol,
+            quoteType: x.quoteType,
+            label: YAHOO_QUOTE_TYPES[x.quoteType].label,
+            tags: YAHOO_QUOTE_TYPES[x.quoteType].tags,
+            exchange: x.exchDisp || '',
+            isCrypto: x.quoteType === 'CRYPTOCURRENCY',
+            zone: _yahooListingZone(x.symbol)
+        }));
+}
+
 // Extraction bas niveau du prix, avec correction pence→livres pour les .L.
 //
 // ⚠️ Retourne null en cas de 404 SILENCIEUX (ticker inexistant chez Yahoo)

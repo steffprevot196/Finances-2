@@ -765,16 +765,6 @@ let _wlSelectToken = 0;         // invalide la détection de devise si une autre
 let _wlTimer = null;
 const _WL_MAX_RESULTS = 10;
 
-const _WL_YAHOO_TYPES = {       // quoteType Yahoo → catégories du formulaire + libellé
-    EQUITY:         { tags: ['Action'],             badge: 'Action' },
-    ETF:            { tags: ['ETF'],                badge: 'ETF' },
-    MUTUALFUND:     { tags: ['ETF'],                badge: 'Fonds' },
-    CRYPTOCURRENCY: { tags: ['Crypto'],             badge: 'Crypto' },
-    CURRENCY:       { tags: ['Devises/Liquidités'], badge: 'Devise' },
-    FUTURE:         { tags: ['Matières Premières'], badge: 'Matière première' },
-    INDEX:          { tags: [],                     badge: 'Indice' }
-};
-
 function _wlNorm(s) {
     return String(s === undefined || s === null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
@@ -822,21 +812,11 @@ function _wlLocalCandidates(q) {
 
 // ---- 2) services en ligne (différé) -----------------------------------
 async function _wlYahooSearch(q) {
-    if (typeof _fetchViaProxy !== 'function') return [];
-    const url = `https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=8&newsCount=0&listsCount=0`;
-    const data = await _fetchViaProxy(url);
-    const quotes = (data && Array.isArray(data.quotes)) ? data.quotes : [];
-    return quotes.filter(x => x && x.symbol && _WL_YAHOO_TYPES[x.quoteType]).map(x => {
-        const t = _WL_YAHOO_TYPES[x.quoteType];
-        const isCrypto = x.quoteType === 'CRYPTOCURRENCY';
-        return {
-            name: x.longname || x.shortname || x.symbol,
-            // « TTE.PA » → « TTE » ; « BTC-EUR » → « BTC »
-            ticker: String(x.symbol).split('.')[0].split('-')[0].toUpperCase(),
-            yahooTicker: x.symbol, coingeckoId: '', tags: t.tags, cadran: '',
-            badge: t.badge + (x.exchDisp ? ' · ' + x.exchDisp : ''), source: 'Yahoo' + (isCrypto ? ' (crypto)' : '')
-        };
-    });
+    const found = await searchYahooByName(q);        // fonction partagée (app6-api.js)
+    return found.map(y => ({
+        name: y.name, ticker: y.ticker, yahooTicker: y.yahooTicker, coingeckoId: '', tags: y.tags, cadran: '',
+        badge: y.label + (y.exchange ? ' · ' + y.exchange : ''), source: 'Yahoo' + (y.isCrypto ? ' (crypto)' : '')
+    }));
 }
 
 async function _wlCoinGeckoSearch(q) {

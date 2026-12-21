@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------
 // Trois responsabilités :
 //   1. Cache offline-first du shell applicatif (HTML, CSS, JS, icônes)
-//   2. Cache stale-while-revalidate des ressources CDN (Tailwind,
+//   2. Cache stale-while-revalidate des ressources CDN (Font Awesome,
 //      Chart.js, FontAwesome, SheetJS, Google Fonts)
 //   3. Notifications système natives (handlers historiques)
 //
@@ -15,7 +15,7 @@
 // « fantômes » impossibles à reproduire en DevTools.
 // =====================================================================
 
-const SW_VERSION = 'v1.0.50';                   // ← Bumper à chaque deploy
+const SW_VERSION = 'v1.0.52';                   // ← Bumper à chaque deploy
 const CACHE_PREFIX = 'patrimonial';
 const CACHE_STATIC = `${CACHE_PREFIX}-static-${SW_VERSION}`;
 const CACHE_CDN    = `${CACHE_PREFIX}-cdn-${SW_VERSION}`;
@@ -31,7 +31,10 @@ const APP_SHELL = [
     './',
     './index.html',
     './style.css',
-    './tailwind-config.js',
+    './tailwind.css',
+    './fonts/inter-latin-wght-normal.woff2',
+    './fonts/space-grotesk-latin-wght-normal.woff2',
+    './fonts/jetbrains-mono-latin-wght-normal.woff2',
     './manifest.json',
     './icon.svg',
 
@@ -90,10 +93,8 @@ const APP_SHELL = [
 // Ressources CDN précachées au premier install (facultatives : si elles
 // échouent, l'install continue — voir precacheCDN() ci-dessous).
 const CDN_PRECACHE = [
-    'https://cdn.tailwindcss.com',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-    'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js',
-    'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap'
+    'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js'
 ];
 
 // ---------------------------------------------------------------------
@@ -102,11 +103,8 @@ const CDN_PRECACHE = [
 // Toute requête vers ces hosts est mise en cache. Toute autre requête
 // externe (APIs finance, Google Drive, OAuth) est réseau-only.
 const CDN_HOSTS = [
-    'cdn.tailwindcss.com',
     'cdnjs.cloudflare.com',
-    'cdn.jsdelivr.net',
-    'fonts.googleapis.com',
-    'fonts.gstatic.com'
+    'cdn.jsdelivr.net'
 ];
 
 // ---------------------------------------------------------------------

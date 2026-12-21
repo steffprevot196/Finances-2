@@ -338,10 +338,22 @@
         else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
         else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
         else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
-        else if (e.key === 'Tab' && typeof closeHeaderMenus === 'function') {
-            // On laisse le navigateur déplacer le focus, puis on referme (setTimeout 0 :
-            // le focus a déjà bougé ; refermer avant ferait « perdre » la position de Tab).
-            setTimeout(closeHeaderMenus, 0);
+        else if (e.key === 'Tab') {
+            // Tab QUITTE le menu : on le referme et on place le focus à partir de son bouton déclencheur (Tab → l'élément
+            // qui SUIT le bouton ; Maj+Tab → le bouton lui-même). Avant, on laissait le navigateur avancer d'un cran
+            // puis on refermait : si ce cran tombait sur un autre élément DU MENU, le menu masqué emportait le focus,
+            // qui retombait sur la page (invisible tant que les éléments masqués restaient affichés, donc caché par
+            // l'absence de CSS dans mes premiers tests).
+            e.preventDefault();
+            const wrap = menu.closest('[data-header-menu]');
+            const trigger = wrap && wrap.querySelector('[aria-haspopup="menu"]');
+            if (typeof closeHeaderMenus === 'function') closeHeaderMenus();
+            if (trigger) {
+                const all = [...document.querySelectorAll(FOCUSABLE)].filter(isVisible);   // le menu est masqué : exclu
+                const idx = all.indexOf(trigger);
+                const target = e.shiftKey ? trigger : all[idx + 1];
+                (target || trigger).focus();
+            }
         }
     });
 

@@ -186,9 +186,9 @@ function renderThesisPanel(asset) {
         panel.innerHTML = `
             <div class="flex items-start justify-between gap-3">
                 <div class="flex items-start gap-2 min-w-0">
-                    <i class="fa-solid fa-scroll text-${isStale ? 'amber' : 'indigo'}-400 mt-0.5"></i>
+                    <i class="fa-solid fa-scroll ${isStale ? 'text-amber-400' : 'text-indigo-400'} mt-0.5"></i>
                     <div class="min-w-0">
-                        <div class="text-[11px] font-bold text-${isStale ? 'amber' : 'indigo'}-300 uppercase tracking-wide">
+                        <div class="text-[11px] font-bold ${isStale ? 'text-amber-300' : 'text-indigo-300'} uppercase tracking-wide">
                             Thèse d'investissement
                         </div>
                         <div class="text-[10px] text-gray-500 mt-0.5">

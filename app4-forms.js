@@ -139,6 +139,7 @@ function openAddAssetModal() {
     document.getElementById('modal-add-asset-title').innerHTML = '<i class="fa-solid fa-plus-circle text-emerald-400"></i> Ajouter un Nouvel Actif';
     document.getElementById('modal-add-asset-submit-btn').innerText = 'Enregistrer l\'actif';
     document.getElementById('add-search-input').value = '';
+    _resetAddSearchHint();
     document.getElementById('search-results-container').classList.add('hidden');
     document.getElementById('search-results-container').innerHTML = '';
     document.getElementById('add-yahoo-ticker').value = '';
@@ -261,6 +262,7 @@ function openEditAssetModal(id) {
         document.getElementById('modal-add-asset-submit-btn').innerText = 'Enregistrer les Modifications';
         document.getElementById('search-results-container').classList.add('hidden');
         document.getElementById('add-search-input').value = '';
+        _resetAddSearchHint();
         
         // Force le recalcul du coût total après restauration des valeurs
         if (typeof recalculateTotalCost === 'function') recalculateTotalCost();
@@ -843,7 +845,10 @@ async function triggerAssetSearch() {
     // 2) Catalogue Actions / ETF / Forex
     popularMarketAssets.forEach(m => {
         if (m.name.toLowerCase().includes(qLower) || m.ticker.toLowerCase().includes(qLower) || (m.isin || '').toLowerCase().includes(qLower)) {
-            results.push({ type: 'market', badge: m.category === 'Devises/Liquidités' ? 'Devise / Forex' : 'Action / ETF', badgeColor: m.category === 'Devises/Liquidités' ? 'bg-blue-950 text-blue-300 border-blue-800/50' : 'bg-indigo-950 text-indigo-300 border-indigo-800/50', name: m.name, ticker: m.ticker, category: m.category, cadran: m.cadran, taxCategory: m.taxCategory || 'NON_CONCERNE', priceEUR: m.basePriceEUR });
+            results.push({ type: 'market', badge: m.category === 'Devises/Liquidités' ? 'Devise / Forex' : 'Action / ETF', badgeColor: m.category === 'Devises/Liquidités' ? 'bg-blue-950 text-blue-300 border-blue-800/50' : 'bg-indigo-950 text-indigo-300 border-indigo-800/50', name: m.name, ticker: m.ticker, category: m.category, cadran: m.cadran, taxCategory: m.taxCategory || 'NON_CONCERNE', priceEUR: m.basePriceEUR,
+                // ISIN et ticker Yahoo du catalogue : ils n'étaient PAS recopiés (l'ISIN restait vide, et le ticker Yahoo
+                // retombait sur le ticker court, ex. « CEBL » au lieu de « CEBL.DE », symbole inexistant chez Yahoo)
+                isin: m.isin || '', yahooTicker: m.yahooTicker || '' });
         }
     });
 
@@ -854,24 +859,116 @@ async function triggerAssetSearch() {
         }
     });
 
+    // Liste FUSIONNÉE : chaque source asynchrone (Yahoo, Finnhub, CoinGecko) y AJOUTE ses résultats. Avant, chacune
+    // réaffichait la liste avec son propre tableau : la dernière réponse écrasait les autres, et une réponse arrivée
+    // après une nouvelle frappe affichait des résultats périmés.
+    const seq = ++_addSearchSeq;
+    _addSearchItems = results;
     renderSearchResults(results);
 
-    // Compléments (Finnhub, CoinGecko...)
+    // Compléments (Yahoo, Finnhub, CoinGecko...)
+    // Yahoo par nom : n'importe quelle action / ETF / fonds coté, sans clé API. Pas d'antirebond ici : la saisie est déjà
+    // antirebondée (300 ms) par l'écouteur de app7-init.js, donc une seule requête part par recherche.
+    if (query.length >= 3 && !isinRegex.test(query) && typeof searchYahooByName === 'function') {
+        searchYahooByName(query, ['EQUITY', 'ETF', 'MUTUALFUND']).then(found => {
+            _addSearchShow(found.map(y => ({
+                type: 'market', _yahoo: true,
+                badge: y.label + (y.exchange ? ' · ' + y.exchange : '') + ' (Yahoo)',
+                badgeColor: 'bg-sky-950 text-sky-300 border-sky-800/50',
+                name: y.name, ticker: y.ticker, yahooTicker: y.yahooTicker, tags: y.tags,
+                cadran: 'HORS_GAVE', taxCategory: 'NON_CONCERNE', priceEUR: 0, zone: y.zone || undefined
+            })), seq);
+        }).catch(() => {});
+    }
     if (typeof finnhubApiKey !== 'undefined' && finnhubApiKey && query.length >= 2) {
         searchFinnhubSymbol(query).then(finnhubResults => {
             if (finnhubResults.length) {
                 const isIsinQuery = isinRegex.test(query);
                 const enriched = isIsinQuery ? finnhubResults.map(r => ({ ...r, isin: query.toUpperCase() })) : finnhubResults;
-                renderSearchResults([...results, ...enriched]);
+                _addSearchShow(enriched, seq);
             }
-        });
+        }).catch(() => {});
     }
     if (query.length >= 2) {
         fetch(`https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(query)}`).then(r => r.ok ? r.json() : null).then(data => {
             if (!data || !data.coins) return;
             const liveResults = data.coins.slice(0, 6).map(c => ({ type: 'crypto', badge: 'Crypto (live)', badgeColor: 'bg-purple-950 text-purple-300 border-purple-800/50', name: c.name, ticker: c.symbol.toUpperCase(), tags: ['Crypto'], cadran: 'CRYPTO', taxCategory: 'NON_CONCERNE', priceEUR: 0, coingeckoId: c.id }));
-            if (liveResults.length && document.querySelectorAll('#search-results-container > div').length <= 1) renderSearchResults(liveResults);
+            if (liveResults.length) _addSearchShow(liveResults, seq);
         }).catch(() => {});
+    }
+}
+
+// ---------------------------------------------------------------------
+// RECHERCHE D'ACTIF — liste fusionnée des sources asynchrones + prélecture du cours Yahoo
+// ---------------------------------------------------------------------
+let _addSearchItems = [];     // résultats actuellement affichés
+let _addSearchSeq = 0;        // n° de la recherche en cours : les réponses d'une recherche dépassée sont ignorées
+let _addPrefillToken = 0;     // idem pour la lecture du cours qui suit une sélection
+const _ADD_SEARCH_MAX = 12;
+const _addNorm = s => String(s === undefined || s === null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function _resetAddSearchHint() {
+    _addPrefillToken++;
+    const h = document.getElementById('add-search-hint');
+    if (h) { h.textContent = ''; h.classList.add('hidden'); }
+}
+
+function _addSearchShow(extra, seq) {
+    if (seq !== _addSearchSeq) return;                 // l'utilisateur a continué à taper : réponse périmée
+    const key = it => it.coingeckoId ? 'c:' + it.coingeckoId
+        : (it.yahooTicker ? 'y:' + String(it.yahooTicker).toUpperCase() : 't:' + _addNorm(it.ticker + '|' + it.name));
+    const seen = new Set(_addSearchItems.map(key));
+    let changed = false;
+    (extra || []).forEach(e => {
+        if (!e || !e.name || !e.ticker) return;
+        const twin = _addSearchItems.find(x => x.type === e.type
+            && String(x.ticker).toUpperCase() === String(e.ticker).toUpperCase() && _addNorm(x.name) === _addNorm(e.name));
+        if (twin) {
+            // Même valeur que celle du catalogue : on l'ENRICHIT (ticker Yahoo, zone, ID CoinGecko), sans doublon
+            if (e.yahooTicker && !twin.yahooTicker) {
+                twin.yahooTicker = e.yahooTicker; twin._yahoo = true;
+                if (e.zone && !twin.zone) twin.zone = e.zone;
+                changed = true;
+            }
+            if (e.coingeckoId && !twin.coingeckoId) { twin.coingeckoId = e.coingeckoId; changed = true; }
+            return;
+        }
+        const k = key(e);
+        if (!seen.has(k) && _addSearchItems.length < _ADD_SEARCH_MAX) { seen.add(k); _addSearchItems.push(e); changed = true; }
+    });
+    if (changed) renderSearchResults(_addSearchItems);
+}
+
+// Après la sélection d'une valeur cotée sur Yahoo : cours et devise de cotation RÉELS (lecture asynchrone, qui ne
+// bloque pas la sélection). Les montants du formulaire sont en EUR ; la devise sert à afficher la valeur native.
+async function _addPrefillFromYahoo(item) {
+    if (typeof fetchYahooQuoteDetailed !== 'function' || typeof convertQuoteToEUR !== 'function') return;
+    const token = ++_addPrefillToken;
+    const $ = id => document.getElementById(id);
+    const hint = $('add-search-hint');
+    const say = t => { if (hint) { hint.textContent = t; hint.classList.toggle('hidden', !t); } };
+    say('Lecture du cours Yahoo…');
+    let q = null;
+    try { q = await fetchYahooQuoteDetailed(item.yahooTicker); } catch (_) { /* indisponible */ }
+    if (token !== _addPrefillToken) return;            // une autre valeur a été choisie entre-temps
+    if (!q) { say('Cours Yahoo indisponible pour le moment : saisissez le prix à la main.'); return; }
+    const sel = $('add-currency');
+    if (q.currency && sel && [...sel.options].some(o => o.value === q.currency) && sel.value !== q.currency) {
+        sel.value = q.currency;
+        if (typeof onCurrencyChange === 'function') onCurrencyChange();
+    }
+    let eur = null;
+    try { eur = await convertQuoteToEUR(q.price, q.currency); } catch (_) { /* taux indisponible */ }
+    if (token !== _addPrefillToken) return;
+    const price = $('add-price'), value = $('add-value');
+    // On ne touche pas à un prix que l'utilisateur a déjà saisi : champ vide, ou valeur issue du catalogue
+    const untouched = el => !el.value || Number(el.value) === Number(item.priceEUR);
+    if (eur && price && value && untouched(price) && untouched(value)) {
+        const p = eur >= 1 ? Math.round(eur * 100) / 100 : Math.round(eur * 10000) / 10000;
+        price.value = p; value.value = p;
+        say(`Cotation Yahoo : ${q.price} ${q.currency || ''} → prix prérempli à ${p} € (modifiable).`);
+    } else {
+        say(`Cotation Yahoo : ${q.price} ${q.currency || ''}.`);
     }
 }
 
@@ -946,6 +1043,10 @@ document.getElementById('add-yahoo-ticker').value = yahooFallback;
         document.getElementById('add-price').value = item.priceEUR;
         document.getElementById('add-value').value = item.priceEUR;
     }
+
+    // Valeur cotée sur Yahoo (résultat Yahoo, ISIN résolu, catalogue enrichi) : cours et devise de cotation RÉELS
+    if (item.yahooTicker && item.type !== 'crypto') _addPrefillFromYahoo(item);
+    else _resetAddSearchHint();
 
     document.getElementById('search-results-container').classList.add('hidden');
 }
